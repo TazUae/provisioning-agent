@@ -23,6 +23,11 @@ export type SiteStepsForwarderConfig = {
   baseUrl: string;
   token: string;
   timeoutMs: number;
+  /**
+   * Ceiling for long lifecycle calls (createSite / installErp / installFitdesk)
+   * that legitimately run for minutes. Defaults to timeoutMs when omitted.
+   */
+  longOpTimeoutMs?: number;
   /** Test seam; production uses global fetch. */
   fetchImpl?: FetchLike;
 };
@@ -42,6 +47,7 @@ export class SiteStepsForwarder implements SiteStepsForwarderPort {
   private readonly baseUrl: string;
   private readonly token: string;
   private readonly timeoutMs: number;
+  private readonly longOpTimeoutMs: number;
   private readonly fetchImpl: FetchLike;
   private readonly dispatcher: Agent;
   private readonly dispatcherTimeoutMs: number;
@@ -50,8 +56,11 @@ export class SiteStepsForwarder implements SiteStepsForwarderPort {
     this.baseUrl = config.baseUrl.replace(/\/+$/, "");
     this.token = config.token;
     this.timeoutMs = config.timeoutMs;
+    this.longOpTimeoutMs = config.longOpTimeoutMs ?? config.timeoutMs;
     this.fetchImpl = config.fetchImpl ?? fetch;
-    this.dispatcherTimeoutMs = this.timeoutMs;
+    // The undici dispatcher timeout is the upper bound across all calls; the
+    // per-request AbortController enforces the actual per-operation deadline.
+    this.dispatcherTimeoutMs = Math.max(this.timeoutMs, this.longOpTimeoutMs);
     this.dispatcher = new Agent({
       headersTimeout: this.dispatcherTimeoutMs,
       bodyTimeout: this.dispatcherTimeoutMs,
@@ -59,15 +68,15 @@ export class SiteStepsForwarder implements SiteStepsForwarderPort {
   }
 
   createSite(body: CreateSiteForwardBody, opts?: { requestId?: string }): Promise<ForwardedResponse> {
-    return this.post("/sites/create", body, opts);
+    return this.post("/sites/create", body, opts, this.longOpTimeoutMs);
   }
 
   installErp(body: SiteOnlyForwardBody, opts?: { requestId?: string }): Promise<ForwardedResponse> {
-    return this.post("/sites/install-erp", body, opts);
+    return this.post("/sites/install-erp", body, opts, this.longOpTimeoutMs);
   }
 
   installFitdesk(body: SiteOnlyForwardBody, opts?: { requestId?: string }): Promise<ForwardedResponse> {
-    return this.post("/sites/install-fitdesk", body, opts);
+    return this.post("/sites/install-fitdesk", body, opts, this.longOpTimeoutMs);
   }
 
   enableScheduler(body: SiteOnlyForwardBody, opts?: { requestId?: string }): Promise<ForwardedResponse> {
@@ -127,19 +136,31 @@ export class SiteStepsForwarder implements SiteStepsForwarderPort {
     return this.request("GET", path, undefined, opts);
   }
 
-  private post(path: string, body: unknown, opts?: { requestId?: string }): Promise<ForwardedResponse> {
-    return this.request("POST", path, body, opts);
+  siteReadiness(site: string, opts?: { requestId?: string }): Promise<ForwardedResponse> {
+    const path = `/sites/${encodeURIComponent(site)}/readiness`;
+    return this.request("GET", path, undefined, opts);
+  }
+
+  private post(
+    path: string,
+    body: unknown,
+    opts?: { requestId?: string },
+    timeoutMs?: number
+  ): Promise<ForwardedResponse> {
+    return this.request("POST", path, body, opts, timeoutMs);
   }
 
   private async request(
     method: "GET" | "POST",
     path: string,
     body: unknown,
-    opts?: { requestId?: string }
+    opts?: { requestId?: string },
+    timeoutMs?: number
   ): Promise<ForwardedResponse> {
+    const effectiveTimeoutMs = timeoutMs ?? this.timeoutMs;
     const url = `${this.baseUrl}${path}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
 
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
@@ -164,7 +185,7 @@ export class SiteStepsForwarder implements SiteStepsForwarderPort {
           status: 504,
           body: phase2Failure(
             "ERP_TIMEOUT",
-            `Upstream erp-execution-service timed out after ${this.timeoutMs}ms`,
+            `Upstream erp-execution-service timed out after ${effectiveTimeoutMs}ms`,
             true
           ),
         };

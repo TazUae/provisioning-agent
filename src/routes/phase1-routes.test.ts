@@ -195,6 +195,7 @@ test("POST /sites/create uses Phase-2 forwarder and returns envelope verbatim", 
     smokeTest: async () => ({ status: 500, body: { ok: false } }),
     setupFitdesk: async () => ({ status: 500, body: { ok: false } }),
     siteStatus: async () => ({ status: 500, body: { ok: false } }),
+    siteReadiness: async () => ({ status: 500, body: { ok: false } }),
   };
   const { buildApp } = await import("../app.js");
   const app = await buildApp({ erpExecutionClient: mock, siteStepsForwarder: forwarder });

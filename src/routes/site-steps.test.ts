@@ -44,7 +44,8 @@ type Call =
   | { kind: "createApiUser"; body: SiteOnlyForwardBody; requestId?: string }
   | { kind: "smokeTest"; body: SmokeTestForwardBody; requestId?: string }
   | { kind: "setupFitdesk"; body: SetupFitdeskForwardBody; requestId?: string }
-  | { kind: "siteStatus"; site: string; requestId?: string };
+  | { kind: "siteStatus"; site: string; requestId?: string }
+  | { kind: "siteReadiness"; site: string; requestId?: string };
 
 function fakeForwarder(
   response: ForwardedResponse
@@ -117,6 +118,10 @@ function fakeForwarder(
     },
     siteStatus: async (site, opts) => {
       calls.push({ kind: "siteStatus", site, requestId: opts?.requestId });
+      return response;
+    },
+    siteReadiness: async (site, opts) => {
+      calls.push({ kind: "siteReadiness", site, requestId: opts?.requestId });
       return response;
     },
   };
@@ -515,6 +520,60 @@ test("GET /sites/:site/status forwards and returns upstream body verbatim", asyn
     if (calls[0]?.kind === "siteStatus") {
       assert.equal(calls[0].site, "acme.example");
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("GET /sites/:site/readiness forwards and returns upstream verdict verbatim", async () => {
+  const upstream = successEnvelope({
+    action: "siteReadiness",
+    site: "acme.example",
+    outcome: "applied",
+    ready: true,
+    checks: { site_config: true, db_connect: true, core_doctypes: true, list_apps: true },
+    apps: ["frappe"],
+  });
+  const { forwarder, calls } = fakeForwarder(upstream);
+  const { buildApp } = await import("../app.js");
+  const app = await buildApp({
+    erpExecutionClient: stubReadDbClient,
+    siteStepsForwarder: forwarder,
+    enableProvisionRoutes: false,
+    enableSiteStepRoutes: true,
+  });
+  try {
+    const res = await app.inject({
+      method: "GET",
+      url: "/sites/acme.example/readiness",
+      headers: { authorization: AUTH_HEADER },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json(), upstream.body);
+    assert.equal(calls[0]?.kind, "siteReadiness");
+    if (calls[0]?.kind === "siteReadiness") {
+      assert.equal(calls[0].site, "acme.example");
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("GET /sites/:site/readiness requires auth", async () => {
+  const { forwarder } = fakeForwarder(successEnvelope({ action: "siteReadiness" }));
+  const { buildApp } = await import("../app.js");
+  const app = await buildApp({
+    erpExecutionClient: stubReadDbClient,
+    siteStepsForwarder: forwarder,
+    enableProvisionRoutes: false,
+    enableSiteStepRoutes: true,
+  });
+  try {
+    const res = await app.inject({
+      method: "GET",
+      url: "/sites/acme.example/readiness",
+    });
+    assert.equal(res.statusCode, 401);
   } finally {
     await app.close();
   }

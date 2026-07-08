@@ -72,6 +72,48 @@ test("dispatcher timeout configuration is aligned to timeoutMs", () => {
   assert.equal((forwarder as any).dispatcherTimeoutMs, timeoutMs);
 });
 
+test("dispatcher timeout uses the max of default and long-op timeouts", () => {
+  const forwarder = new SiteStepsForwarder({
+    baseUrl: "http://erp-execution:8790",
+    token: "remote-token",
+    timeoutMs: 1000,
+    longOpTimeoutMs: 5000,
+  });
+  assert.equal((forwarder as any).dispatcherTimeoutMs, 5000);
+});
+
+test("long-op createSite aborts at the long-op timeout, not the default", async () => {
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    return await new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      const onAbort = () => {
+        const err = new Error("aborted");
+        err.name = "AbortError";
+        reject(err);
+      };
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  };
+  const forwarder = new SiteStepsForwarder({
+    baseUrl: "http://erp-execution:8790",
+    token: "t",
+    timeoutMs: 20,
+    longOpTimeoutMs: 60,
+    fetchImpl,
+  });
+  const res = await forwarder.createSite({
+    siteName: "acme",
+    domain: "acme.example.com",
+    apiUsername: "cp_acme",
+    adminPassword: "pw",
+  });
+  assert.equal(res.status, 504);
+  const body = res.body as { error: { message: string } };
+  // Proves createSite used the 60ms long-op ceiling, not the 20ms default.
+  assert.match(body.error.message, /60ms/);
+});
+
 test("installFitdesk posts to /sites/install-fitdesk with Bearer token and JSON body", async () => {
   const { fetchImpl, calls } = captureFetch(() =>
     jsonResponse(200, {
