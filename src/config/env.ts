@@ -18,9 +18,13 @@ const EnvSchema = z.object({
    * Longer per-request ceiling for lifecycle calls that legitimately exceed the
    * default (createSite, installErp, installFitdesk). `bench install-app erpnext`
    * can run for minutes; capping it at the short default would re-introduce the
-   * abort/orphan/retry race on erp_installed. Must be >= ERP_REMOTE_TIMEOUT_MS.
+   * abort/orphan/retry race on erp_installed. Aligned to erp-execution-service's
+   * BENCH_AGENT_TIMEOUT_MS and bench-agent's install-app subprocess timeout
+   * (both 1,200,000ms / 20min) — a shorter ceiling here would abort while those
+   * downstream calls keep running, reproducing the same orphan pattern with a
+   * longer fuse. Must be >= ERP_REMOTE_TIMEOUT_MS.
    */
-  ERP_REMOTE_LONG_TIMEOUT_MS: z.coerce.number().int().min(1).max(3_600_000).default(600_000),
+  ERP_REMOTE_LONG_TIMEOUT_MS: z.coerce.number().int().min(1).max(3_600_000).default(1_200_000),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
