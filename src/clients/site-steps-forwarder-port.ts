@@ -127,4 +127,5 @@ export type SiteStepsForwarderPort = {
   smokeTest(body: SmokeTestForwardBody, opts?: { requestId?: string }): Promise<ForwardedResponse>;
   setupFitdesk(body: SetupFitdeskForwardBody, opts?: { requestId?: string }): Promise<ForwardedResponse>;
   siteStatus(site: string, opts?: { requestId?: string }): Promise<ForwardedResponse>;
+  siteReadiness(site: string, opts?: { requestId?: string }): Promise<ForwardedResponse>;
 };

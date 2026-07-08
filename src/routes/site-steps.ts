@@ -405,6 +405,17 @@ export async function registerSiteStepsRoutes(
       sendForwarded(reply, forwarded);
     }
   );
+
+  app.get<{ Params: { site: string } }>(
+    "/sites/:site/readiness",
+    { preHandler: [requireBearerToken] },
+    async (req, reply) => {
+      const parsed = SiteStatusParamsSchema.safeParse(req.params);
+      if (!parsed.success) return sendValidationError(reply, parsed.error);
+      const forwarded = await forwarder.siteReadiness(parsed.data.site, { requestId: req.id });
+      sendForwarded(reply, forwarded);
+    }
+  );
 }
 
 /**

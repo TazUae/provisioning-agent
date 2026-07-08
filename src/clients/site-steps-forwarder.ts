@@ -136,6 +136,11 @@ export class SiteStepsForwarder implements SiteStepsForwarderPort {
     return this.request("GET", path, undefined, opts);
   }
 
+  siteReadiness(site: string, opts?: { requestId?: string }): Promise<ForwardedResponse> {
+    const path = `/sites/${encodeURIComponent(site)}/readiness`;
+    return this.request("GET", path, undefined, opts);
+  }
+
   private post(
     path: string,
     body: unknown,
